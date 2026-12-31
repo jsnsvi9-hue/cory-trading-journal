@@ -486,6 +486,36 @@ nav .installButton:hover{background:#d6f3e6}
   nav .solid,nav .installButton{padding:0 7px}
   .nav{width:calc(100% - 14px)}
 }
+
+/* The position is already open. Only the last stop takes the remainder. */
+.holdSwitch{width:100%;padding:4px;background:#ebf2f1}
+.holdSwitch button{min-width:0;min-height:38px;padding:0 6px;font-size:.94rem}
+.holdSwitch button:last-child{flex:1.35}
+.holdSwitch button[aria-pressed=true]{background:var(--teal);color:#fff}
+.goHold{display:flex;align-items:center;width:100%;min-height:44px;margin-top:10px;border-radius:11px;gap:7px;background:#e2f5ef;color:#06624f;font-weight:600}
+.goHold .ic{flex-shrink:0}
+.holdNote,.holdExplain{font-size:.86rem;line-height:1.6;overflow-wrap:anywhere}
+.holdNote{margin:-1px 0 14px;padding:10px 12px;border-radius:10px;background:#eff8f5;color:#285e54}
+.holdExplain{color:#516568;margin-top:12px}
+.holdHero .holdExplain{padding-top:14px;margin-top:12px;border-top:1px solid #c1eddf33;color:#cadeda}
+.holdHero .loss{color:#ffaaa4}
+.holdHero .badge{flex:none}
+.holdHero .readouts dd{line-height:1.34;font-size:1rem}
+.holding .box output{font-size:1rem;font-weight:650;color:var(--emerald);overflow-wrap:anywhere;min-width:0;flex:1}
+.holding .readonly{height:auto;min-height:45px}
+.holding .leg+.leg{margin-top:17px}
+.protectionTable tr>*:first-child{width:30%}
+.protectionTable td:last-child{width:35%}
+.protectionTable tfoot{border-top:1px solid var(--edge)}
+.protectionTable tfoot td{font-weight:650!important}
+@media(max-width:415px){
+  .holdHero .readouts dd{font-size:.88rem}
+  .holdHero .readouts>div+div{padding-left:8px}
+  .holdSwitch button{font-size:.88rem}
+  .holdHero .result-title{font-size:.9rem}
+  .holdHero .badge{padding:3px 7px}
+  .protectionTable td,.protectionTable th{padding:9px 5px}
+}
 </style>
 </head>
 <body>
@@ -515,7 +545,7 @@ nav .installButton:hover{background:#d6f3e6}
   <div id="inputCard" class="card"></div>
   <div id="results" class="results" tabindex="-1"></div>
 </main>
-<footer class="wrap"><i data-icon="shield"></i><span>V1.2 · 仅按 U 本位合约价差试算，不连接交易所。止损按填写的价格计算，未模拟强平。</span></footer>
+<footer class="wrap"><i data-icon="shield"></i><span>V1.3 · 仅按 U 本位合约价差试算，不连接交易所。止损按填写的价格计算，未模拟强平。</span></footer>
 <div id="bar"></div>
 <div id="notice" role="status" aria-live="polite"></div>
 <dialog id="sheet" aria-labelledby="dialogTitle">
@@ -574,7 +604,46 @@ const Scale = (() => {
     if(unit==='equityPct')return equity.mul(val).div(100).mul(lev).div(price)
     return val
   }
+  // An existing position has a known size. A protected profit is not a
+  // negative per-coin loss to feed into the new position sizing formula.
+  function splitHold(h){
+    const qty=read(h.qty,'hold.qty','持仓总量')
+    const parts=[]
+    let rest=qty
+    for(let i=0;i<h.rows.length-1;i++){
+      const key='hold.rows.'+i+'.qty'
+      const part=read(h.rows[i].qty,key,'第 '+(i+1)+' 层数量')
+      if(!rest.gt(part))problem(key,'分层数量须给最后一层留出余量')
+      parts.push(part)
+      rest=rest.sub(part)
+    }
+    return {qty,parts:[...parts,rest]}
+  }
+  function protection(s){
+    const h=s.hold,d=s.side==='short'?-1:1
+    const entry=read(h.entry,'hold.entry','持仓均价')
+    const {qty,parts}=splitHold(h)
+    const ref=read(h.ref,'hold.ref','参考现价',{optional:true})
+    const layers=h.rows.map((row,i)=>{
+      const key='hold.rows.'+i+'.stop'
+      const title=h.rows.length===1?'保护价':'第 '+(i+1)+' 层保护价'
+      const stop=read(row.stop,key,title)
+      if(ref&&!ref.sub(stop).mul(d).gt(0)){
+        problem(key,(d>0?'多单':'空单')+title+(d>0?'须低于':'须高于')+'参考现价，请核对是否已触发')
+      }
+      return {qtyStr:parts[i].plain(),stopStr:stop.plain(),net:stop.sub(entry).mul(d).mul(parts[i])}
+    })
+    const net=total(layers.map(row=>row.net))
+    const gross=ref&&ref.sub(entry).mul(d).mul(qty)
+    return {protect:true,first:true,entry:entry.plain(),qStr:qty.plain(),net:net.num(),
+      gross:gross?gross.num():null,dip:gross?gross.sub(net).num():null,
+      layers:layers.map(row=>({...row,net:row.net.num()}))}
+  }
+  function remainder(h){
+    try{return splitHold(h).parts.at(-1).plain()}catch{return ''}
+  }
   function calculate(s){
+    if(s.stage==='first'&&s.firstView==='held')return protection(s)
     const first=s.stage==='first', d=s.side==='short'?-1:1,manual=s.mode==='manual'
     const equity=read(s.equity,'equity','开仓前权益')
     const lev=read(s.lev,'lev','杠杆倍数',{max:1000})
@@ -597,7 +666,11 @@ const Scale = (() => {
     const p=read(s.price,'price',first?'开仓价':'加仓价')
     const z=(!first&&s.link&&old.length===1)?old[0].stop:read(s.stop,'stop',first?'止损价':'加仓止损价')
     function validateStop(stop,key,label){
-      if(!p.sub(stop).mul(d).gt(0))problem(key,(d===1?'多单的':'空单的')+label+(d===1?'须低于':'须高于')+(first?'开仓价':'加仓价'))
+      if(!p.sub(stop).mul(d).gt(0)){
+        const rule=(d===1?'多单':'空单')+label+(d===1?'须低于':'须高于')
+        if(first)throw Object.assign(new Error('计划开仓时，'+rule+'开仓价'),{key,switchToHeld:true})
+        problem(key,rule+'加仓价')
+      }
     }
     old.forEach((a,i)=>validateStop(a.stop,'legs.'+i+'.stop',a.name+'止损价'))
     validateStop(z,'stop',first?'止损价':'加仓止损价')
@@ -658,7 +731,7 @@ const Scale = (() => {
     return result
   }
   const calc=s=>{
-    try{return calculate(s)}catch(err){if(err.key)return {error:err.message,key:err.key};throw err}
+    try{return calculate(s)}catch(err){if(err.key)return {error:err.message,key:err.key,...(err.switchToHeld?{switchToHeld:true}:{})};throw err}
   }
   function simulate(r,x,includeNew=true){
     return (includeNew?[...r.original,r.extra]:r.original).reduce((sum,a)=>{
@@ -666,7 +739,7 @@ const Scale = (() => {
       return sum+(x-a.price)*r.d*a.qty
     },0)
   }
-  return {calc,simulate}
+  return {calc,simulate,remainder}
 })()
 if(typeof module!=='undefined'&&module.exports)module.exports=Scale
 
@@ -719,7 +792,7 @@ const pretty=str=>String(str).replace(/^\d+/,u=>u.replace(/\B(?=(\d{3})+(?!\d))/
 const pct=v=>num(v,decimals(v,2))+'%'
 const copy=o=>JSON.parse(JSON.stringify(o))
 const init=()=>({
-  stage:'add',side:'long',symbol:'ETH',mode:'auto',
+  stage:'add',side:'long',symbol:'ETH',mode:'auto',firstView:'plan',hold:null,
   equity:'1000',lev:'5',budget:'2',budgetUnit:'pct',
   legs:[{entry:'2400',qty:'0.5',stop:'2380',unit:'qty'}],
   price:'2500',stop:'2460',link:false,
@@ -760,10 +833,12 @@ function restorePlans(raw){
   })
 }
 function planSummary(data,r){
+  if(r.protect)return data.symbol+' · 持仓 '+pretty(r.qStr)+' · 保护价退出 '+delta(r.net)
   return data.symbol+' · '+(r.first?'开仓':'加仓')+' '+pretty(r.qStr)+' · 全部止损 '+delta(r.after.net)
 }
 try{plans=restorePlans(localStorage.getItem(memoryKey))}catch{storeOK=false}
 const first=()=>state.stage==='first'
+const protecting=()=>first()&&state.firstView==='held'
 const symbol=()=>state.symbol
 const manual=()=>state.mode==='manual'
 const isLinked=()=>!first()&&state.link&&state.legs.length===1
@@ -802,6 +877,85 @@ function leg(item,i){
 function units(){
   return Object.assign({qty:'币数 · '+symbol(),notional:'名义价值 · U',margin:'保证金 · U'},first()?{}:{qtyPct:'占原仓数量 %'},{equityPct:'保证金占权益 %'})
 }
+function holdFields(){
+  const rows=state.hold.rows,many=rows.length>1
+  const layer=(row,i)=>{
+    const key='hold.rows.'+i+'.',last=i===rows.length-1
+    const rest=`<div class="field"><div class="fieldtop"><span>剩余数量 · 自动</span></div>
+      <div class="box readonly"><output id="holdRemainder" aria-live="polite">—</output><span class="suffix">${symbol()}</span></div></div>`
+    return `<div class="leg">
+      ${many?`<div class="minirow"><b>第 ${i+1} 层</b><button class="iconbtn" aria-label="删除第 ${i+1} 层" data-action="removeStop" data-id="${i}">${icon('trash')}</button></div>`:''}
+      <div class="${many?'grid':''}">
+        ${input(key+'stop','保护价','U',{label:`<label for="f-hold-rows-${i}-stop">${many?'保护价':'止损保护价'}</label>`,ph:'按此价格退出'})}
+        ${many?(last?rest:input(key+'qty','本层数量',symbol())):''}
+      </div>
+    </div>`
+  }
+  return `<section class="part stack holdFields">
+    <div class="grid">
+      ${input('hold.entry','持仓均价','U')}
+      ${input('hold.qty','持仓总量',symbol())}
+    </div>
+    ${input('hold.ref','参考现价（选填）','U',{ph:'填写后可计算回撤',append:help('refHelp','参考现价说明')})}
+  </section>
+  <section class="part holding">
+    <div class="sectionhead"><h2 class="coltitle">${icon('layers')}分层止损</h2>
+      <button class="link" data-action="addStop">${icon('add')}新增一层</button></div>
+    <p class="holdNote">${state.side==='long'?'多单保护价可高于成本，需低于参考现价。':'空单保护价可低于成本，需高于参考现价。'}${many?'最后一层自动分配剩余数量。':''}</p>
+    ${rows.map(layer).join('')}
+  </section>`
+}
+function holdResult(r){
+  const bad=!!r.error,hasRef=!bad&&r.gross!==null
+  const value=bad?'—':signed(r.net)
+  const row=(label,result)=>`<div><dt>${label}</dt><dd>${result}</dd></div>`
+  const table=bad?'':`<section class="card bottomcard">
+    <div class="sectionhead"><h2 class="coltitle">分层退出明细</h2><span class="minor">共 ${r.layers.length} 层</span></div>
+    <table class="table protectionTable"><thead><tr><th>保护价 (U)</th><th>数量 (${symbol()})</th><th>盈亏 (U)</th></tr></thead><tbody>
+      ${r.layers.map(t=>`<tr><td>${pretty(t.stopStr)}</td><td>${pretty(t.qtyStr)}</td><td class="${color(t.net)}">${signed(t.net)}</td></tr>`).join('')}
+    </tbody>
+    <tfoot><tr><td>合计</td><td>${pretty(r.qStr)}</td><td class="${color(r.net)}">${signed(r.net)}</td></tr></tfoot></table>
+    <p class="minor holdExplain">按每层保护价成交试算。实际成交价可能不同，计算器不会下单。</p>
+    <div class="follow"><button class="outline" data-action="edit">改参数</button><button class="tinted" data-action="useHold">${icon('layers')}带入加仓计算</button></div>
+  </section>`
+  $('results').innerHTML=`<section class="hero holdHero" aria-label="持仓保护试算">${waves}
+    <div class="dt"><h2 class="result-title">全部按保护价退出盈亏</h2><button data-action="refHelp" class="badge">${icon('info')}${bad?'等待输入':hasRef?'持仓试算':'未核对现价'}</button></div>
+    <div class="number ${value.length>10?'longnum':''} ${!bad&&r.net<0?'loss':''}" aria-live="polite"><strong>${value}</strong><span class="unit">U</span></div>
+    <dl class="readouts">
+      ${row('持仓均价',bad?'—':pretty(r.entry)+' U')}
+      ${row('当前浮盈亏',hasRef?delta(r.gross):'—')}
+      ${row('从现价回撤',hasRef?money(r.dip):'—')}
+    </dl>
+    <p class="holdExplain">${bad?r.error:hasRef?'回撤按参考现价到各层保护价之间的差额计算。':'未填参考现价，仅试算退出盈亏，未判断是否已触发。'}</p>
+  </section>${table}`
+  $('bar').innerHTML=`<div class="wrap hrow"><div>${bad?`<strong class="barerror">${r.error}</strong>`:`<small>全部退出盈亏</small><strong class="${color(r.net)}">${value} U</strong>`}</div><button class="solid" data-action="${bad?'locate':'show'}">${bad?'去填写':'查看结果'}</button></div>`
+  if($('holdRemainder'))$('holdRemainder').textContent=pretty(Scale.remainder(state.hold))||'—'
+  barCheck()
+}
+function startHold(fromPlan){
+  const manualQty=fromPlan&&manual()&&state.sizeUnit==='qty'?state.size:''
+  return {entry:fromPlan?state.price:'',qty:manualQty,ref:'',rows:[{qty:'',stop:fromPlan?state.stop:''}]}
+}
+function switchFirstView(val,transfer=false){
+  if(val===state.firstView&&!transfer)return
+  const prev=copy(state)
+  if(val==='held'&&(!state.hold||transfer))state.hold=startHold(!state.example)
+  state.firstView=val
+  mark();undo=prev;render()
+  if(transfer){
+    const key=state.hold.qty?'ref':'qty'
+    $('f-hold-'+key).scrollIntoView({block:'center'})
+  }
+}
+function useHold(r){
+  if(!r.protect||r.error)return
+  const legs=r.layers.map(t=>({entry:r.entry,qty:t.qtyStr,unit:'qty',stop:t.stopStr}))
+  const next={...state,stage:'add',firstView:'plan',legs,price:'',stop:'',link:false,mode:'auto',
+    size:'',sizeUnit:'qtyPct',cap:'',capUnit:'qtyPct',liq:'',cash:'',draw:'',offset:false,example:false}
+  replaceState(next)
+  toast('已带入各层，请核对权益、杠杆和预算')
+}
+
 function fields(){
   const s=state,isFirst=first(),key=manual()?'size':'cap'
   const sentence=isFirst?'首仓':'加仓'
@@ -814,17 +968,21 @@ function fields(){
     </div>
   </div>
   <section class="part stack" aria-label="合约设置">
+    ${isFirst?`<div role="group" aria-label="首仓状态" class="segment holdSwitch">
+      ${button('firstView','plan','计划开仓') }${button('firstView','held','已持仓 · 分层止损')}
+    </div>`:''}
     <div class="grid">
       <div class="field"><div class="label">合约币种</div><button class="symbol" data-action="symbols" aria-label="选择合约币种 ${symbol()} USDT"><span class="symtext">${coin(symbol())}<b>${symbol()}</b><span class="quote">/ USDT</span></span>${icon('chev')}</button></div>
       <div class="field"><div class="label">交易方向</div><div class="segment direction" role="group" aria-label="交易方向">
        ${button('side','long',icon('long')+'做多','long')}${button('side','short',icon('short')+'做空','short')}</div></div>
     </div>
-    <div class="grid three account">
+    ${protecting()?'':`<div class="grid three account">
     ${input('equity','开仓前权益','U',{append:help('account','权益口径')})}
     ${input('lev','杠杆倍数','×')}
     ${input('budget','总风险上限',choice('budgetUnit',{pct:'%',usd:'U'},'风险单位'),{append:help('riskHelp','总风险如何计算')})}
-    </div>
+    </div>`}
   </section>
+  ${protecting()?holdFields():`
   ${isFirst?'':`<section class="part"><div class="sectionhead"><h2 class="coltitle">${icon('layers')}已有持仓</h2><button data-action="addLeg" class="link">${icon('add')}新增一笔</button></div>
     ${s.legs.map(leg).join('')}<div id="protected" hidden></div></section>`}
   <section class="part">
@@ -848,7 +1006,9 @@ function fields(){
     ${isFirst?'':`${input('draw','从加仓价起的回撤上限（选填）','U',{append:help('drawHelp','限制浮盈回吐'),ph:'包含原仓和新仓的回撤'})}
     <label class="switchrow"><span>允许原仓止损盈利抵扣风险<small>关闭时，各笔预计亏损单独累加。开启后可加数量可能增加。</small></span><input type="checkbox" role="switch" data-field="offset" ${s.offset?'checked':''}></label>`}
   </section>
+  `}
   <p class="errorline" id="problem" role="alert" hidden></p>
+  ${isFirst&&!protecting()?`<button class="goHold" data-action="transferStop" hidden>${icon('layers')}已开仓？带入持仓止损试算</button>`:''}
   `
 }
 function settingsHint(){
@@ -970,6 +1130,9 @@ function update(){
   }
   $('problem').textContent=r.error||''
   $('problem').hidden=!r.error
+  if(protecting())return holdResult(r)
+  const switcher=document.querySelector('[data-action="transferStop"]')
+  if(switcher)switcher.hidden=!r.switchToHeld
   $('settingNote').textContent=settingsHint()
   $('results').innerHTML=`<div>${premium(r)}${messages(r)}</div>${r.error?'<div class="card bottomcard"><div class="hrow"><span class="muted">请先补全或修正输入</span><button class="link" data-action="locate">定位输入框</button></div></div>':comparison(r)}`
   $('bar').innerHTML=`<div class="wrap hrow"><div>${r.error?`<strong class="barerror">${r.error}</strong>`:`<small>${resultLabel()}${r.flags.block?' · 请核对风险':''}</small><strong class="${r.flags.block?'neg':''}">${pretty(r.qStr)} ${symbol()}</strong>`}</div><button class="solid" data-action="${r.error?'locate':'show'}">${r.error?'去填写':'查看结果'}</button></div>`
@@ -1089,6 +1252,9 @@ modal.addEventListener('click',e=>{
 const actions=(act,label,cls='solid',extra='')=>`<div class="dialogbuttons"><button class="outline" data-action="close">取消</button><button class="${cls}" data-action="${act}" ${extra}>${label}</button></div>`
 const drow=(k,v,css='')=>`<div class="drow"><span>${k}</span><strong class="${css}">${v}</strong></div>`
 const faq={
+  refHelp:['持仓保护价与参考现价',`<p>已开仓后，保护价可以移至成本价或盈利区。多单的保护价应低于参考现价，空单应高于参考现价。</p>
+    <p>填写与交易所触发条件相同的参考价格，例如最新价或标记价。这里不会自动读取行情，也无法判断过去是否触发过。</p>
+    <p>每层单独计算盈亏，最后一层自动分配剩余数量。已经退出的部分不要再填。若留空现价，只计算按保护价成交的盈亏。</p>`],
   account:['账户权益和可用资金',`<p>开仓前权益填这轮交易首笔开仓前的账户权益。用它计算风险比例，避免把本轮浮盈重复算进去。</p>
     <p>「本次可用资金」可以填交易所显示的可用于本次交易的金额。留空时，从开仓前权益中减去原仓保证金和按加仓价估算的浮亏，浮盈不计入。</p>
     <p>本工具按各笔开仓名义价值除以同一杠杆估算开仓保证金。全仓、逐仓和其他挂单会影响实际可用资金，请以交易所为准。</p>`],
@@ -1111,9 +1277,9 @@ const faq={
     <p>这张图没有预测走势，也没有模拟震荡中反复止损、重新入场或强平。</p>`]
 }
 function guide(){
-  dialog('计算说明',`<p>先选加仓或首仓，输入同一 USDT 本位线性合约的价格和数量。页面会自动重算。示例数据仅演示计算方式。</p>
+  dialog('计算说明',`<p>首仓未开，选「首仓计算」里的「计划开仓」。已有仓位，选「已持仓 · 分层止损」，或在「加仓计算」中试算下一笔。页面会自动重算。示例数据仅演示计算方式。</p>
    <div class="sumblock"><p><strong>算能加多少</strong>　填开仓前权益、总风险上限、已有持仓、计划加仓价和止损价。选择「按风险反推」。</p><p><strong>算加完会怎样</strong>　选择「自定仓位」，输入币数或切换成保证金、名义价值、百分比。</p></div>
-   <details><summary>分笔止损和多次加仓</summary><p>点「新增一笔」可以分别录入多批仓位。若一笔原仓需要拆成不同止损，按各自数量分行填写相同均价，避免重复计算。</p><p>点「带入下一次加仓」会把本次试算作为新增原仓保留。请按实际成交修正数据，并重新核对可用资金和强平价。程序不会交易。</p></details>
+   <details><summary>分笔止损和多次加仓</summary><p>首仓已成交时，选「已持仓 · 分层止损」，填持仓均价、持仓总量和保护价。点「新增一层」拆分数量。可将分层结果带入加仓计算。</p><p>在加仓计算中，点「新增一笔」可以分别录入多批仓位。若一笔原仓需要拆成不同止损，按各自数量分行填写相同均价，避免重复计算。</p><p>点「带入下一次加仓」会把本次试算作为新增原仓保留。请按实际成交修正数据，并重新核对可用资金和强平价。程序不会交易。</p></details>
    ${Object.values(faq).map(([title,html])=>`<details><summary>${title}</summary>${html}</details>`).join('')}
    <details><summary>均价、回撤与各笔止损</summary><p>持仓均价 = 各笔开仓价乘币数之和 ÷ 总币数。杠杆改变保证金需求，同样币数的价格盈亏不再乘杠杆。</p>
     <p>多单盈亏 =（平仓价 − 开仓价）× 币数。空单盈亏 =（开仓价 − 平仓价）× 币数。触发止损时按填写的止损价计算。</p>
@@ -1180,7 +1346,7 @@ function persist(newPlans){
 }
 function saveView(){
   if(activeResult.error){locate();toast(activeResult.error);return}
-  const name=symbol()+' '+(state.side==='long'?'多单':'空单')+' · '+(first()?'首仓':'加仓')+' '+price(activeResult.p)
+  const name=symbol()+' '+(state.side==='long'?'多单':'空单')+' · '+(protecting()?'持仓保护 '+pretty(activeResult.entry):(first()?'首仓':'加仓')+' '+price(activeResult.p))
   dialog('保存方案',`<label class="label" for="planName">方案名称</label><div class="box"><input id="planName" maxlength="48" value="${escapeHTML(name)}" autocomplete="off"></div>
   <p class="minor" style="margin-top:11px">输入和计算参数会保存在本机浏览器的「我的方案」里。</p>
   <div class="tinyerr" id="saveErr"></div>${actions('confirmSave','保存')}`,'planName')
@@ -1220,6 +1386,7 @@ function replaceState(s,example=''){
 function clear(){
   const s=init()
   Object.assign(s,{symbol:symbol(),side:state.side,stage:state.stage,equity:'',lev:'',budget:'',budgetUnit:state.budgetUnit,legs:[blankLeg()],price:'',stop:'',cap:'',size:'',example:false,mode:state.mode,capUnit:state.capUnit,sizeUnit:state.sizeUnit})
+  if(protecting()){s.firstView='held';s.hold=startHold(false)}
   advanced=false
   replaceState(s)
 }
@@ -1235,6 +1402,9 @@ async function copyQty(){
 function changeStage(val){
   if(state.stage===val)return
   if(isLinked())state.stop=state.legs[0].stop
+  if(val==='first'&&state.example){
+    state.price='';state.stop='';state.size='';state.cap=''
+  }
   state.stage=val;state.link=false
   if(first()){
     if(state.sizeUnit==='qtyPct'){state.sizeUnit='equityPct';state.size=''}
@@ -1257,6 +1427,22 @@ function handle(action,el){
   switch(action){
     case 'stage':return changeStage(val)
     case 'side':return changeSide(val)
+    case 'firstView':return switchFirstView(val)
+    case 'transferStop':return switchFirstView('held',true)
+    case 'addStop':{
+      const rows=state.hold.rows,prev=copy(state)
+      rows.at(-1).qty=''
+      rows.push({qty:'',stop:''});mark();undo=prev;render()
+      $('f-hold-rows-'+(rows.length-2)+'-qty').focus();break}
+    case 'removeStop':{
+      const rows=state.hold.rows
+      if(rows.length>1){
+        const prev=copy(state)
+        rows.splice(id,1);rows.at(-1).qty=''
+        mark();undo=prev;render()
+      }
+      break}
+    case 'useHold':return useHold(r)
     case 'mode':
       if(state.mode!==val){
         state.mode=val
@@ -1467,7 +1653,7 @@ async function connectOffline(){
     const check=async()=>{
       if(!navigator.serviceWorker.controller||navigator.serviceWorker.controller.scriptURL!==new URL('sw.js',scope).href)return
       try{
-        const cacheKey='cory-scale-'+scope.pathname+'-3'
+        const cacheKey='cory-scale-'+scope.pathname+'-4'
         if(!await caches.has(cacheKey))return
         const cache=await caches.open(cacheKey)
         readyOffline=!!(await cache.match(new URL('./',scope).href))

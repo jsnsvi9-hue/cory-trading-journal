@@ -1,6 +1,6 @@
 const root = new URL(self.registration.scope)
 const ns='cory-scale-'+root.pathname+'-'
-const ver=ns+'3'
+const ver=ns+'4'
 const files=['./','manifest.webmanifest','icon-192.png','icon-512.png'].map(p=>new URL(p,root).href)
 const options={cache:'reload',credentials:'same-origin'}
 async function isAsset(key,response){

@@ -1,7 +1,7 @@
 const root = new URL(self.registration.scope)
 const ns='cory-scale-'+root.pathname+'-'
-const ver=ns+'2'
-const files=['index.html','manifest.webmanifest','icon-192.png','icon-512.png'].map(p=>new URL(p,root).href)
+const ver=ns+'3'
+const files=['./','manifest.webmanifest','icon-192.png','icon-512.png'].map(p=>new URL(p,root).href)
 const options={cache:'reload',credentials:'same-origin'}
 async function isAsset(key,response){
   if(!response.ok||response.redirected||response.status!==200)return false
@@ -35,7 +35,7 @@ self.addEventListener('fetch',event=>{
   if(req.method!=='GET')return
   const url=new URL(req.url)
   if(url.origin!==root.origin)return
-  const key=url.pathname===root.pathname?files[0]:url.origin+url.pathname
+  const key=url.pathname===root.pathname+'index.html'?files[0]:url.origin+url.pathname
   if(!files.includes(key))return
   event.respondWith((async()=>{
     let live

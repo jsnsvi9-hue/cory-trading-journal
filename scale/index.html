@@ -454,6 +454,9 @@ nav .installButton:hover{background:#d6f3e6}
 #sheetbody .installGuide{margin:18px 0;padding-left:1.35em;font-size:.95rem}
 #sheetbody .installGuide li{margin:0 0 12px;padding-left:4px}
 #sheetbody .installGuide li::marker{font-weight:650;color:var(--teal)}
+#sheetbody .openInstaller{display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;border-radius:11px;background:var(--teal);color:white;text-decoration:none;font-weight:600}
+#sheetbody .openInstaller:hover{background:#066a57}
+#sheetbody .installHint{padding:11px 13px;border-radius:11px;background:#edf8f4;color:#155c51;font-size:.89rem}
 #sheetbody .installTools{display:grid;gap:10px;margin:16px 0}
 #sheetbody .installTools button{width:100%;min-height:45px}
 #sheetbody .installLink{color:#516968;overflow-wrap:anywhere;background:#f3f7f7;border-radius:10px;padding:11px 12px;font-size:.88rem;user-select:all}
@@ -482,9 +485,6 @@ nav .installButton:hover{background:#d6f3e6}
   nav{gap:2px}
   nav .solid,nav .installButton{padding:0 7px}
   .nav{width:calc(100% - 14px)}
-}
-@media(display-mode:standalone),(display-mode:fullscreen),(display-mode:minimal-ui){
-  #installApp{display:none}
 }
 </style>
 </head>
@@ -515,7 +515,7 @@ nav .installButton:hover{background:#d6f3e6}
   <div id="inputCard" class="card"></div>
   <div id="results" class="results" tabindex="-1"></div>
 </main>
-<footer class="wrap"><i data-icon="shield"></i><span>V1.1 · 仅按 U 本位合约价差试算，不连接交易所。止损按填写的价格计算，未模拟强平。</span></footer>
+<footer class="wrap"><i data-icon="shield"></i><span>V1.2 · 仅按 U 本位合约价差试算，不连接交易所。止损按填写的价格计算，未模拟强平。</span></footer>
 <div id="bar"></div>
 <div id="notice" role="status" aria-live="polite"></div>
 <dialog id="sheet" aria-labelledby="dialogTitle">
@@ -1121,7 +1121,7 @@ function guide(){
     <p>各笔归因用于规划。交易所可能按合并均价展示部分平仓盈亏。这里只计算价差，不模拟强平、保证金档位和其他仓位的影响。</p>
     <p class="minor">可查阅欧易的 <a href="https://www.okx.com/zh-hans/help/expiry-futures-pnl-calculation-rules" target="_blank" rel="noopener noreferrer">盈亏规则</a> 和 <a href="https://www.okx.com/zh-hans/help/futures-margin-calculation-rules" target="_blank" rel="noopener noreferrer">保证金规则</a>。</p></details>
    <details><summary>桌面安装与本地保存</summary>
-     <p>点页面顶部的「安装」，可在手机桌面创建独立入口。安装版和网页使用相同的计算方式。</p>
+     <p>点顶部「安装」，按提示打开独立安装版。桌面上认准绿色柱形图标「Cory 加仓」。</p>
      <p>保存的方案仅在当前浏览器和网址下可用。切换网址或浏览器不会自动带入已有方案。清除网站数据也会清除本机方案。</p>
      <div class="dl"><button class="outline full" data-action="installHelp">查看安装步骤</button></div>
      <div class="dl"><a class="download" href="./index.html" download="Cory-Scale.html">${icon('disk')}下载单文件离线版</a></div>
@@ -1374,58 +1374,64 @@ window.addEventListener('storage',e=>{
 })
 render()
 
-
-// Relative manifest and worker scope keep this calculator independent of its parent app.
-const installerURL='https://jsnsvi9-hue.github.io/cory-trading-journal/scale/'
+// The GitHub copy lives inside the trading journal's Android app scope.
+const installerURL='https://cory-scale-mobile.evergreengait32.chatgpt.site/'
+const atInstaller=location.origin===new URL(installerURL).origin
 const standalone=window.matchMedia('(display-mode: standalone)')
-let deferredInstall=null,installed=standalone.matches||!!navigator.standalone
+let deferredInstall=null,installed=atInstaller&&(standalone.matches||!!navigator.standalone)
 let readyOffline=false
-const atPublicSite=location.origin===new URL(installerURL).origin && location.pathname.startsWith(new URL(installerURL).pathname)
 function installState(){
   $('installApp').hidden=installed
   if($('nativeInstall'))$('nativeInstall').hidden=!deferredInstall||installed
-  if($('offlineState'))$('offlineState').textContent=readyOffline?'当前网址的计算器已缓存，可离线打开。':'首次打开需要联网。'
+  if($('offlineState'))$('offlineState').textContent=readyOffline?'当前网址已缓存，可离线打开。':'首次打开需要联网。'
 }
 function onReadyToInstall(event){
   event.preventDefault()
+  if(!atInstaller||installed)return
   deferredInstall=event
   installState()
 }
 window.addEventListener('beforeinstallprompt',onReadyToInstall)
 window.addEventListener('appinstalled',()=>{
+  if(!atInstaller)return
   deferredInstall=null
   installed=true
   if($('installURL'))closeModal()
   installState()
-  toast('安装已确认，请在桌面或应用列表查找「加仓计算器」')
+  toast('已确认安装，请查找绿色的「Cory 加仓」图标')
 })
 standalone.addEventListener?.('change',event=>{
-  installed=event.matches||!!navigator.standalone
+  installed=atInstaller&&(event.matches||!!navigator.standalone)
   installState()
 })
 function showInstallHelp(){
   const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)
   const phone=ios||/Android|Mobile/.test(navigator.userAgent)||navigator.maxTouchPoints>1
-  const status=installed?'当前正在以应用模式使用':atPublicSite?'独立桌面图标 · 无需登录':'手机安装版 · 无需登录'
-  const guide=ios?
-    '<li>在 <strong>Safari</strong> 中打开下方网址。</li><li>点「分享」，选择「添加到主屏幕」，再点「添加」。</li>':
-    '<li>在手机 <strong>Chrome</strong> 里打开下方网址。若当前是聊天内置页面，点「复制安装网址」后粘贴到 Chrome 地址栏。</li><li>点网页顶部的<strong>「安装」</strong>，在系统窗口确认。若再次看到这里，点 Chrome 右上角 <strong>⋮</strong>，找到「安装并创建快捷方式」或「添加到主屏幕」，选择「安装」。</li>'
-  dialog('安装到桌面',`<div class="installIntro"><img src="./icon-192.png" alt=""><div><h3>加仓计算器</h3><p>${status}</p></div></div>
+  const browser=ios?'Safari':'Chrome'
+  const status=installed?'已从桌面打开':atInstaller?'独立安装版 · 绿色柱形图标':'独立网址 · 无需登录'
+  const guide=!atInstaller?
+    `<li>在手机 <strong>${browser}</strong> 打开独立安装版。如果在聊天窗口，复制下方网址到 ${browser}。</li><li>${ios?'点「分享」，选择「添加到主屏幕」。':'点新页面顶部的「安装」，确认图标是绿色三根柱子。'}</li>`:
+    ios?'<li>用 <strong>Safari</strong> 打开本页。</li><li>点「分享」，选择「添加到主屏幕」，再点「添加」。</li>':
+    phone?'<li>在手机 <strong>Chrome</strong> 打开这个网址，点右上角 <strong>⋮</strong>，选择「安装并创建快捷方式」或「添加到主屏幕」。</li><li>选「安装」，确认显示绿色柱形图标和「Cory 加仓」或「Cory 加仓试算」。</li>':
+    '<li>在 Chrome 地址栏选择安装图标，或复制下方网址到手机 Chrome 打开。</li>'
+  dialog('安装到桌面',`<div class="installIntro"><img src="./icon-192.png" alt=""><div><h3>Cory 加仓试算</h3><p>${status}</p></div></div>
+    ${!atInstaller?`<a class="openInstaller" href="${installerURL}" target="_blank" rel="noopener noreferrer">${icon('phone')}打开独立安装版</a>`:''}
     ${!installed?`<ol class="installGuide">${guide}</ol>`:''}
+    ${!ios&&!installed&&phone?(atInstaller?
+      '<p class="installHint">如果只有「创建快捷方式」，选它并取名「Cory 加仓」。提示同名时换个名称即可。</p>':
+      '<p class="installHint">如果这里显示「已安装此应用」，它可能指向交易日志。要保留此页的方案，可选「创建快捷方式」，改名为「加仓试算」。</p>'):''}
     <div class="installTools">
       <button id="nativeInstall" data-action="install" class="solid" hidden>${icon('phone')}安装当前应用</button>
       <p id="installURL" class="installLink" dir="ltr">${installerURL}</p>
-      <button id="copyURLButton" class="${deferredInstall?'outline':'solid'}" data-action="copyURL">${icon('copy')}复制安装网址</button>
+      <button id="copyURLButton" class="${!atInstaller||deferredInstall?'outline':'solid'}" data-action="copyURL">${icon('copy')}复制安装网址</button>
       <p id="copyResult" role="status"></p>
     </div>
-    ${!phone?'<p class="minor">在电脑上也可使用 Chrome 地址栏的安装按钮。</p>':''}
-    ${!ios&&!installed?'<p class="minor">若菜单只提供「创建快捷方式」，也可用它添加桌面图标，打开时可能仍显示浏览器界面。</p>':''}
-    ${!atPublicSite?'<p class="minor">这是独立的公开安装地址。当前页面保存的方案不会自动转移，复制网址不会复制你的数据。</p>':''}
+    ${!atInstaller?'<p class="minor">已保存的方案留在当前网址，不会自动转移。</p>':''}
     <p id="offlineState" class="minor cacheState"></p>`)
   installState()
 }
 async function installApp(){
-  if(installed||!deferredInstall)return showInstallHelp()
+  if(!atInstaller||installed||!deferredInstall)return showInstallHelp()
   const ev=deferredInstall
   deferredInstall=null
   installState()
@@ -1461,10 +1467,10 @@ async function connectOffline(){
     const check=async()=>{
       if(!navigator.serviceWorker.controller||navigator.serviceWorker.controller.scriptURL!==new URL('sw.js',scope).href)return
       try{
-        const cacheKey='cory-scale-'+scope.pathname+'-2'
+        const cacheKey='cory-scale-'+scope.pathname+'-3'
         if(!await caches.has(cacheKey))return
         const cache=await caches.open(cacheKey)
-        readyOffline=!!(await cache.match(new URL('index.html',scope).href))
+        readyOffline=!!(await cache.match(new URL('./',scope).href))
         installState()
       }catch{}
     }

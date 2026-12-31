@@ -168,6 +168,25 @@ button.badge:hover:not(:disabled){background:#205747;color:#c6ffe3}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .legend span:before{content:"";display:inline-block;height:0;width:17px;border-top:2px solid var(--mint)}
 .legend .pre:before{border-top:2px dashed #a1b9b6}
+.fig .quoteBox{margin:13px 0 11px;gap:10px;background:#1a383b;border-color:#456761;font-size:.875rem;color:#d7eae5}
+.fig .quoteBox:focus-within{border-color:var(--mint);box-shadow:0 0 0 3px #80f1c515}
+.fig .quoteBox.invalid{border-color:#ffa29b}
+.quoteBox label{flex:none;border-right:1px solid #456761;padding-right:11px}
+.quoteBox input{color:white;caret-color:var(--mint);scroll-margin-block:90px}
+.quoteBox input::placeholder{color:#a5bfbd}
+#clearQuote{color:#bdd4d1;min-width:40px;min-height:42px;margin-inline:-8px}
+#quoteOutput{color:#ffb3ab;font-size:.875rem}
+#quoteOutput:not(:empty){margin:0 0 11px}
+.quoteStats{display:flex;flex-wrap:wrap;row-gap:8px;color:#f4fffd;font-size:1rem}
+.quoteStats>div{flex:1 0 auto;max-width:100%;padding-right:6px;overflow-wrap:anywhere}
+.quoteStats>div:last-child{padding-right:0}
+.quoteStats dt{color:#bbd1ce;font-size:.875rem}
+.quoteStats dd{font-weight:610;margin-top:2px;letter-spacing:-.18px}
+.quoteStats .pos{color:var(--mint)!important}
+.quoteStats .neg{color:#ffa29b!important}
+#quoteOutput p{color:#ffdcad;font-size:.835rem;margin-top:6px}
+@media(max-width:420px){.quoteStats{font-size:.91rem}}
+#graph[role=img]{cursor:default;touch-action:auto}
 #graph{width:100%;height:167px;display:block;touch-action:pan-y;cursor:crosshair;position:relative;border-radius:5px}
 #graph svg{display:block;width:100%;height:100%;overflow:visible}
 #graph:focus-visible{outline-offset:1px;outline-width:1px}
@@ -545,7 +564,7 @@ nav .installButton:hover{background:#d6f3e6}
   <div id="inputCard" class="card"></div>
   <div id="results" class="results" tabindex="-1"></div>
 </main>
-<footer class="wrap"><i data-icon="shield"></i><span>V1.3 · 仅按 U 本位合约价差试算，不连接交易所。止损按填写的价格计算，未模拟强平。</span></footer>
+<footer class="wrap"><i data-icon="shield"></i><span>V1.4 · 仅按 U 本位合约价差试算，不连接交易所。止损按填写的价格计算，未模拟强平。</span></footer>
 <div id="bar"></div>
 <div id="notice" role="status" aria-live="polite"></div>
 <dialog id="sheet" aria-labelledby="dialogTitle">
@@ -733,13 +752,23 @@ const Scale = (() => {
   const calc=s=>{
     try{return calculate(s)}catch(err){if(err.key)return {error:err.message,key:err.key,...(err.switchToHeld?{switchToHeld:true}:{})};throw err}
   }
+  const stopped=(r,x,a)=>(x-a.stop)*r.d<=0
+  const legPnl=(r,x,a)=>stopped(r,x,a)?a.net:(x-a.price)*r.d*a.qty
   function simulate(r,x,includeNew=true){
-    return (includeNew?[...r.original,r.extra]:r.original).reduce((sum,a)=>{
-      if((x-a.stop)*r.d<=0)return sum+a.net
-      return sum+(x-a.price)*r.d*a.qty
-    },0)
+    const before=r.original.reduce((sum,a)=>sum+legPnl(r,x,a),0)
+    return includeNew?before+legPnl(r,x,r.extra):before
   }
-  return {calc,simulate,remainder}
+  // A hypothetical quote only changes the simulation, never the order sizing.
+  function scenario(r,raw){
+    let quote
+    try{quote=read(String(raw??'').normalize('NFKC'),'quote','行情价格',{optional:true})}
+    catch(err){if(err.key==='quote')return {error:err.message};throw err}
+    if(!quote)return null
+    const x=quote.num(),before=simulate(r,x,false),added=legPnl(r,x,r.extra)
+    const exits=[...r.original,r.extra].filter(a=>a.qty>0&&stopped(r,x,a)).length
+    return {x,label:quote.plain(),before,added,after:before+added,exits}
+  }
+  return {calc,simulate,scenario,remainder}
 })()
 if(typeof module!=='undefined'&&module.exports)module.exports=Scale
 
@@ -820,6 +849,7 @@ function blankLeg(){return {entry:'',qty:'',stop:'',unit:'qty'}}
 const memoryKey='cory.scale.saved.1'
 let state=init(),examples='long',undo=null,activeResult=null,advanced=false
 let plans=[],storeOK=true
+let quoteText=''
 function restorePlans(raw){
   const items=JSON.parse(raw||'[]')
   if(!Array.isArray(items))return []
@@ -1040,7 +1070,14 @@ function premium(r){
       <div class="hrow"><h3>盈亏模拟 <span class="minor" style="color:#b8cecb">(U)</span> ${help('graphHelp','查看盈亏模拟说明')}</h3>
         <div class="legend">${first()?'':'<span class="pre">加仓前</span>'}<span>${first()?'开仓后':'加仓后'}</span></div>
       </div>
-      ${bad||r.after.qty<=0?`<div class="graphmsg">${bad?r.error:'当前数量为 0，暂无盈亏曲线'}</div>`:`<div id="graph" tabindex="0" role="slider" aria-label="模拟不同价格下的盈亏，左右键调整"></div>`}
+      ${bad||r.after.qty<=0?`<div class="graphmsg">${bad?r.error:'当前数量为 0，暂无盈亏曲线'}</div>`:`
+        <div class="box quoteBox">
+          <label for="quotePrice">行情价格</label>
+          <input id="quotePrice" value="${escapeHTML(quoteText)}" type="text" inputmode="decimal" enterkeyhint="done" maxlength="32" autocomplete="off" spellcheck="false" placeholder="输入价格试算" aria-describedby="quoteOutput">
+          <button type="button" id="clearQuote" aria-label="清空行情价格" hidden>${icon('x')}</button><span>U</span>
+        </div>
+        <div id="quoteOutput" role="status" aria-atomic="true"></div>
+        <div id="graph"></div>`}
     </figure>
   </section>`
 }
@@ -1149,14 +1186,33 @@ function shortLabel(v,k){
   if(Math.abs(v)>0&&Math.abs(v)<1e-6)return v.toExponential(2)
   return num(v,k)
 }
+function quoteOutput(r,q){
+  const field=$('quotePrice'),out=$('quoteOutput')
+  $('clearQuote').hidden=!quoteText
+  field.setAttribute('aria-invalid',String(!!q?.error))
+  field.parentElement.classList.toggle('invalid',!!q?.error)
+  if(!q||q.error){
+    out.textContent=q?.error||''
+    return
+  }
+  const cell=(title,n)=>`<div><dt>${title}</dt><dd class="${color(n)}">${signed(n)}</dd></div>`
+  out.innerHTML=`<dl class="quoteStats">${r.first?cell('开仓后盈亏',q.after):
+    cell('加仓前',q.before)+cell('加仓后',q.after)+cell('加仓影响',q.added)}</dl>
+    ${q.exits?`<p>模拟触发 ${q.exits} 笔止损，按各自的止损价计算。</p>`:''}`
+}
 function graph(r){
   const el=$('graph')
   if(!el)return
+  const quote=Scale.scenario(r,quoteText)
+  quoteOutput(r,quote)
+  const target=quote?.x
   const W=el.getBoundingClientRect().width,H=el.getBoundingClientRect().height
   if(W<100)return
   const stopList=[...r.original,...(r.extra.qty>0?[r.extra]:[])].map(l=>l.stop)
   const span=Math.max(...stopList.map(v=>Math.abs(v-r.p)),r.p*.009)
-  const lo=Math.max(0,r.p-span*(r.d>0?1.17:.96)),hi=r.p+span*(r.d>0?.96:1.17)
+  const pad=Math.abs((target??r.p)-r.p)*.06
+  const lo=Math.max(0,Math.min(r.p-span*(r.d>0?1.17:.96),(target??r.p)-pad))
+  const hi=Math.max(r.p+span*(r.d>0?.96:1.17),(target??r.p)+pad)
   const ticks=[lo,...new Set(stopList),hi,r.p].sort((a,b)=>a-b)
   const values=(x,newer=true)=>Scale.simulate(r,x,newer)
   const ends=[values(lo),values(hi),...(first()?[]:[values(lo,false),values(hi,false)])]
@@ -1190,14 +1246,13 @@ function graph(r){
     ${first()?'':`<path d="${curve(false)}" fill="none" stroke="#95b0af" stroke-width="1.9" stroke-dasharray="5 5" stroke-linecap="round" stroke-linejoin="round"/>`}
     <path d="${plot}" fill="none" stroke="#72efbd" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
     <g id="focusMark"></g></svg>`
-  el.setAttribute('aria-valuemin',plain(lo));el.setAttribute('aria-valuemax',plain(hi))
   let at=r.p
   function markPrice(x,def=false){
     at=Math.max(lo,Math.min(hi,x))
     const x1=X(at),y1=Y(values(at)),beforeY=Y(values(at,false))
-    const label=def?(stitle()+'价 '+num(at,Math.max(2,xp))):price(at)+' U'
+    const label=target?pretty(quote.label)+' U':def?(stitle()+'价 '+num(at,Math.max(2,xp))):price(at)+' U'
     const lines=[label]
-    if(!def){
+    if(!def&&!target){
       if(!first())lines.push('加仓前  '+delta(values(at,false)))
       lines.push(stitle()+'后  '+delta(values(at)))
     }
@@ -1212,9 +1267,22 @@ function graph(r){
       <circle cx="${x1}" cy="${y1}" r="4.6" fill="#70efbb" stroke="#132f2d" stroke-width="1.8"/>
       <rect x="${tx}" y="${ty}" width="${tw}" height="${th}" rx="6" fill="#244746" stroke="#406764"/>
       ${lines.map((t,i)=>svgText(tx+tw/2,ty+17+i*17,t,'middle',i===0?'#e0f6ef':i===lines.length-1?'#8ff8ca':'#c8ddda')).join('')}`
+    if(target)return
     el.setAttribute('aria-valuenow',plain(at))
     el.setAttribute('aria-valuetext','价格 '+price(at)+'，'+stitle()+'后盈亏 '+delta(values(at)))
   }
+  if(target){
+    el.onpointermove=el.onpointerdown=el.onpointerleave=el.onblur=el.onkeydown=null
+    for(const attr of ['tabindex','aria-valuemin','aria-valuemax','aria-valuenow','aria-valuetext'])el.removeAttribute(attr)
+    el.setAttribute('role','img')
+    el.setAttribute('aria-label','盈亏模拟曲线，行情价格 '+quote.label+' U')
+    markPrice(target)
+    return
+  }
+  el.tabIndex=0
+  el.setAttribute('role','slider')
+  el.setAttribute('aria-label','模拟不同价格下的盈亏，左右键调整')
+  el.setAttribute('aria-valuemin',plain(lo));el.setAttribute('aria-valuemax',plain(hi))
   function move(e){markPrice(lo+(e.clientX-el.getBoundingClientRect().left-L)*(hi-lo)/(R-L))}
   el.onpointermove=move
   el.onpointerdown=move
@@ -1272,7 +1340,8 @@ const faq={
    <div class="sumblock"><p>例如，原仓浮盈 50 U，若按原仓止损退出会亏 10 U，原仓就要回撤 60 U。设回撤上限 65 U，新增仓位最多只能再亏 5 U。</p></div>
    <p>按风险反推时，回撤上限、总风险预算、可用资金与仓位上限同时生效。留空不额外限制回撤。</p>`],
   stepHelp:['数量步长',`<p>填合约允许的最小数量增量，单位为标的币。每次把新仓数量向下取整到步长的整数倍。</p><p>例如步长为 0.01，计算得到 0.238 个币，显示为 0.23 个币。若交易所按张计量，请先用每张对应的币数换算。</p><p>默认 0.001 仅为示例。切换币种后请自行核对步长、最小下单量和最小名义金额。</p>`],
-  graphHelp:['如何读盈亏曲线',`<p>横轴为模拟价格，纵轴为盈亏（U）。实线表示本次交易后，虚线表示保留原仓。拖动曲线区域可以比较同一价格下的结果。</p>
+  graphHelp:['如何读盈亏曲线',`<p>直接输入行情价格，曲线会自动扩展并定位到该价格。加仓影响等于加仓后盈亏减去加仓前盈亏。点输入框里的 × 清空价格，就可以继续滑动查看。</p>
+    <p>横轴为模拟价格，纵轴为盈亏（U）。实线表示本次交易后，虚线表示保留原仓。</p>
     <p>假设新仓已在计划价成交，随后价格直接走到模拟价。途中遇到各笔止损，就按填写的止损价结算该笔，剩余仓位按模拟价平仓。</p>
     <p>这张图没有预测走势，也没有模拟震荡中反复止损、重新入场或强平。</p>`]
 }
@@ -1360,6 +1429,7 @@ function showPlans(){
 }
 function carry(r){
   if(r.error||r.q<=0)return
+  quoteText=''
   undo=copy(state)
   state.legs=[...(first()?[]:state.legs),{entry:r.priceStr,qty:r.qStr,unit:'qty',stop:r.stopStr}]
   if(first()){state.draw='';state.offset=false;state.cap='';state.capUnit='qtyPct';state.sizeUnit='qtyPct'}
@@ -1379,6 +1449,7 @@ function locate(){
 function toggleAdvanced(){advanced=!advanced;$('advanced').hidden=!advanced;document.querySelector('.detailshead').setAttribute('aria-expanded',String(advanced));barCheck()}
 function topView(){window.scrollTo({top:0,behavior:'instant'})}
 function replaceState(s,example=''){
+  quoteText=''
   undo=state.example?null:copy(state)
   state=copy(s);examples=example
   closeModal();render();topView()
@@ -1401,6 +1472,7 @@ async function copyQty(){
 
 function changeStage(val){
   if(state.stage===val)return
+  quoteText=''
   if(isLinked())state.stop=state.legs[0].stop
   if(val==='first'&&state.example){
     state.price='';state.stop='';state.size='';state.cap=''
@@ -1414,6 +1486,7 @@ function changeStage(val){
 }
 function changeSide(val){
   if(state.side===val)return
+  quoteText=''
   if(state.example&&['long','short'].includes(examples)){
     examples=val;state=demo(val)
   }else{
@@ -1470,14 +1543,14 @@ function handle(action,el){
     case 'pick':{
       const code=(val||$('newSymbol').value).toUpperCase().trim().replace(/[-_/ ]?USDT(?:-SWAP)?$/,'')
       if(!/^[A-Z0-9]{1,15}$/.test(code)){$('symErr').textContent='请输入 1 至 15 位英文字母或数字';return}
-      if(code!==symbol()){state.symbol=code;mark();render();toast('已切换币种，请核对价格、数量和步长')}
+      if(code!==symbol()){quoteText='';state.symbol=code;mark();render();toast('已切换币种，请核对价格、数量和步长')}
       closeModal();break}
     case 'clear':
       if(state.example)return clear()
       dialog('清空当前输入',`<p>当前仓位和试算设置将清空。已保存的方案会保留。</p>${actions('confirmClear','清空','danger')}`);break
     case 'confirmClear':clear();break
     case 'undo':
-      if(undo){state=undo;undo=null;render()}break
+      if(undo){quoteText='';state=undo;undo=null;render()}break
     case 'copy':copyQty();break
     case 'details':details(r);break
     case 'save':saveView();break
@@ -1514,6 +1587,17 @@ document.addEventListener('click',e=>{
   const btn=e.target.closest('[data-action]')
   if(btn&&!btn.disabled){handle(btn.dataset.action,btn);return}
   if(!e.target.closest('select,.choice,button,input'))e.target.closest('.box')?.querySelector('input')?.focus()
+})
+$('results').addEventListener('input',e=>{
+  if(e.target.id!=='quotePrice')return
+  quoteText=e.target.value
+  graph(activeResult)
+})
+$('results').addEventListener('click',e=>{
+  if(!e.target.closest('#clearQuote'))return
+  $('quotePrice').value=quoteText=''
+  graph(activeResult)
+  $('quotePrice').focus({preventScroll:true})
 })
 $('inputCard').addEventListener('input',e=>{
   const el=e.target,key=el.dataset.field
@@ -1653,7 +1737,7 @@ async function connectOffline(){
     const check=async()=>{
       if(!navigator.serviceWorker.controller||navigator.serviceWorker.controller.scriptURL!==new URL('sw.js',scope).href)return
       try{
-        const cacheKey='cory-scale-'+scope.pathname+'-4'
+        const cacheKey='cory-scale-'+scope.pathname+'-5'
         if(!await caches.has(cacheKey))return
         const cache=await caches.open(cacheKey)
         readyOffline=!!(await cache.match(new URL('./',scope).href))
